@@ -121,7 +121,9 @@ pyinstaller packaging/multistream.spec  # builds dist\MultiStream.exe
 
 Releases are built by GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)): every build runs
 the unit tests, the end-to-end self-test from source and from the built `.exe`, and a GUI smoke test on Windows.
-Pushing a tag like `v1.0.1` (matching `multistream/__init__.py`) publishes a release automatically.
+To publish a new release, bump `__version__` in `multistream/__init__.py` (and `packaging/version_info.txt`) and
+push to `main`: the first build of a new version number creates the `vX.Y.Z` tag and release with the `.exe`
+attached. (Pushing a matching `v*` tag works too.)
 
 ## Third-party software
 
