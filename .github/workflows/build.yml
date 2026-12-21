@@ -1,0 +1,133 @@
+name: Build Windows app
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check tag matches app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          $v = (Select-String -Path multistream/__init__.py -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "Tag ${{ github.ref_name }} does not match __version__ $v" }
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-build.txt
+
+      - name: Download ffmpeg
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python scripts/fetch_ffmpeg.py
+          Get-Content ffmpeg/FFMPEG-SOURCE.txt
+          & ffmpeg/ffmpeg.exe -hide_banner -version | Select-Object -First 1
+
+      - name: Unit tests
+        run: python -m pytest -q
+
+      - name: End-to-end self test (from source)
+        run: |
+          $env:MULTISTREAM_FFMPEG = "$PWD\ffmpeg\ffmpeg.exe"
+          $env:MULTISTREAM_HOME = "$env:RUNNER_TEMP\ms-src"
+          python -m multistream --selftest
+          if ($LASTEXITCODE -ne 0) { throw "self test failed" }
+
+      - name: Build MultiStream.exe (single file)
+        run: pyinstaller --noconfirm --workpath build/onefile --distpath dist packaging/multistream.spec
+
+      - name: Build portable folder
+        run: |
+          $env:MS_ONEDIR = "1"
+          pyinstaller --noconfirm --workpath build/onedir --distpath dist-portable packaging/multistream.spec
+
+      - name: Self test the built MultiStream.exe
+        run: |
+          $env:MULTISTREAM_HOME = "$env:RUNNER_TEMP\ms-exe"
+          $report = "$env:RUNNER_TEMP\selftest-exe.txt"
+          $p = Start-Process -FilePath "dist\MultiStream.exe" -ArgumentList "--selftest", "--report", "`"$report`"" -Wait -PassThru
+          Get-Content $report
+          if ($p.ExitCode -ne 0) { throw "Built exe self test failed (exit $($p.ExitCode))" }
+
+      - name: Self test the portable build
+        run: |
+          $env:MULTISTREAM_HOME = "$env:RUNNER_TEMP\ms-portable"
+          $report = "$env:RUNNER_TEMP\selftest-portable.txt"
+          $p = Start-Process -FilePath "dist-portable\MultiStream\MultiStream.exe" -ArgumentList "--selftest", "--report", "`"$report`"" -Wait -PassThru
+          Get-Content $report
+          if ($p.ExitCode -ne 0) { throw "Portable self test failed (exit $($p.ExitCode))" }
+
+      - name: Smoke test the GUI (starts, listens for OBS, cleans up ffmpeg when killed)
+        run: |
+          $env:MULTISTREAM_HOME = "$env:RUNNER_TEMP\ms-gui"
+          $p = Start-Process -FilePath "dist\MultiStream.exe" -PassThru
+          $log = "$env:MULTISTREAM_HOME\logs\multistream.log"
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 1
+            if ($p.HasExited) { break }
+            if ((Test-Path $log) -and ((Get-Content $log -Raw) -match 'Listening for OBS')) { $ok = $true; break }
+          }
+          if (Test-Path $log) { Get-Content $log }
+          if ($p.HasExited) { throw "GUI exited early (exit $($p.ExitCode))" }
+          if (-not $ok) { throw "GUI did not start listening for OBS" }
+          Start-Sleep -Seconds 3
+          if ($p.HasExited) { throw "GUI exited unexpectedly" }
+          $ff = @(Get-Process ffmpeg -ErrorAction SilentlyContinue)
+          Write-Output "ffmpeg processes while running: $($ff.Count)"
+          if ($ff.Count -lt 1) { throw "ingest ffmpeg is not running" }
+          # Hard-kill the app (like a crash): its ffmpeg children must die too.
+          Get-Process MultiStream -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 4
+          $left = @(Get-Process ffmpeg -ErrorAction SilentlyContinue)
+          if ($left.Count -gt 0) { $left | Format-Table Id, Path; throw "ffmpeg outlived the app" }
+          Write-Output "GUI smoke test passed"
+
+      - name: Package
+        run: |
+          Compress-Archive -Path dist-portable\MultiStream\* -DestinationPath MultiStream-portable-win64.zip
+          Copy-Item dist\MultiStream.exe MultiStream.exe
+          Get-FileHash MultiStream.exe, MultiStream-portable-win64.zip -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
+            Out-File SHA256SUMS.txt -Encoding ascii
+          Get-Content SHA256SUMS.txt
+          Get-ChildItem MultiStream.exe, MultiStream-portable-win64.zip | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MultiStream-windows
+          path: |
+            MultiStream.exe
+            MultiStream-portable-win64.zip
+            SHA256SUMS.txt
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: MultiStream ${{ github.ref_name }}
+          body_path: packaging/release-notes.md
+          files: |
+            MultiStream.exe
+            MultiStream-portable-win64.zip
+            SHA256SUMS.txt
