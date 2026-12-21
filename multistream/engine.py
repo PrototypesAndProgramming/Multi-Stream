@@ -448,20 +448,29 @@ class DestStatus:
 
 
 _ERROR_HINTS = [
-    (re.compile(r"Connection refused|10061", re.I), "Connection refused - check the server URL."),
-    (re.compile(r"Connection timed out|timed out|10060|Operation timed out", re.I),
-     "Connection timed out - check the server URL and your internet connection."),
-    (re.compile(r"Name or service not known|getaddrinfo|No such host|11001|Failed to resolve", re.I),
+    # Windows ffmpeg reports socket errors as MSVC errno numbers ("Error number -107 occurred").
+    (re.compile(r"Connection refused|Error number -107\b|10061", re.I),
+     "Connection refused - check the server URL."),
+    (re.compile(r"timed out|Error number -138\b|10060", re.I),
+     "Couldn't reach the server (timed out) - check the server URL and your internet connection."),
+    (re.compile(r"Network is unreachable|No route to host|Error number -11[08]\b|1005[01]|10065", re.I),
+     "Network unreachable - check your internet connection."),
+    (re.compile(r"Name or service not known|getaddrinfo|No such host|11001|Failed to resolve|"
+                r"Temporary failure in name resolution", re.I),
      "Server not found - check the server URL."),
-    (re.compile(r"Server error: .*(Authentication|Forbidden|denied|rejected|Not Found|stream key)", re.I),
+    (re.compile(r"Server error: .*(Authentication|Forbidden|denied|rejected|Not Found|stream key|"
+                r"publish|unauthori)", re.I),
      "The server rejected the stream - check the stream key."),
-    (re.compile(r"Broken pipe|Connection reset|10054|End of file", re.I),
+    (re.compile(r"Broken pipe|Connection reset|Connection aborted|10053|10054|End of file|"
+                r"Error number -(32|106|108)\b", re.I),
      "The server closed the connection - the stream key may be wrong or expired."),
     (re.compile(r"Unknown encoder|No NVENC|Cannot load nvcuda|nvenc|amf|qsv|MFX", re.I),
      "The selected hardware encoder isn't available on this PC - choose another encoder."),
-    (re.compile(r"Protocol not found|not found in protocol|Invalid argument", re.I),
+    (re.compile(r"Protocol not found|not found in protocol", re.I),
      "This server URL isn't supported - check the address."),
     (re.compile(r"TLS|SSL|certificate|handshake", re.I), "Secure (RTMPS) connection failed - check the server URL."),
+    (re.compile(r"No data sent for 30 seconds", re.I), "Connection stalled - reconnecting."),
+    (re.compile(r"Error opening output", re.I), "Couldn't connect to the server - check the server URL and stream key."),
 ]
 
 

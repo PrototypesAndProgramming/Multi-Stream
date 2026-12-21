@@ -119,3 +119,9 @@ def test_destination_args():
 def test_friendly_error():
     msg, detail = friendly_error(["Error opening output files: Connection refused"])
     assert "refused" in msg.lower()
+
+
+def test_friendly_error_windows_errno():
+    assert "timed out" in friendly_error(["Error opening output files: Error number -138 occurred"])[0]
+    assert "refused" in friendly_error(["Error number -107 occurred"])[0]
+    assert "check the server URL and stream key" in friendly_error(["Error opening output x: Some odd failure"])[0]

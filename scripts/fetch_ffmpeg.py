@@ -32,8 +32,10 @@ def pick_asset() -> tuple[str, str]:
     try:
         rel = json.loads(_get(API, "application/vnd.github+json"))
         best = None
+        names = [a["name"] for a in rel.get("assets", []) if "win64-gpl" in a["name"]]
+        print("Available win64 GPL builds: " + ", ".join(names))
         for a in rel.get("assets", []):
-            m = re.fullmatch(r"ffmpeg-n(\d+)\.(\d+)-latest-win64-gpl-\d+\.\d+\.zip", a["name"])
+            m = re.fullmatch(r"ffmpeg-n(\d+)\.(\d+)(?:\.\d+)?-latest-win64-gpl-[\d.]+\.zip", a["name"])
             if m:
                 ver = (int(m.group(1)), int(m.group(2)))
                 if best is None or ver > best[0]:
